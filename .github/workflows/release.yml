@@ -1,0 +1,120 @@
+name: Build and Release Module
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Also create/update GitHub Release using module.prop version'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate module files (LF endings, module.prop, XML)
+        run: |
+          set -euo pipefail
+
+          # Ensure no CRLF line endings exist in module/
+          if grep -rnI $'\r' module/; then
+            echo "::error::CRLF line endings detected in module/"
+            exit 1
+          fi
+
+          # Validate required module.prop fields
+          for key in id name version versionCode author description; do
+            if ! grep -q "^${key}=" module/module.prop; then
+              echo "::error::Missing required field '${key}' in module/module.prop"
+              exit 1
+            fi
+          done
+
+          # Validate XML syntax
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('module/system/vendor/etc/displayconfig/display_id_4630947107087237506.xml'); print('XML valid')"
+
+          # Validate shell scripts syntax
+          for f in module/*.sh module/META-INF/com/google/android/update-binary; do
+            sh -n "$f"
+          done
+
+      - name: Extract module version and package ZIP
+        id: pkg
+        run: |
+          set -euo pipefail
+          MOD_VERSION="$(grep '^version=' module/module.prop | head -n1 | cut -d= -f2-)"
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ZIP_VER="${TAG_NAME}"
+          else
+            ZIP_VER="${MOD_VERSION}"
+          fi
+
+          ZIP_NAME="Nothing4a_4KHDR_Fix_${ZIP_VER}.zip"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${ZIP_VER}" >> "$GITHUB_OUTPUT"
+
+          chmod 0755 module/post-fs-data.sh module/service.sh module/uninstall.sh module/customize.sh module/META-INF/com/google/android/update-binary
+          chmod 0644 module/module.prop module/system.prop module/META-INF/com/google/android/updater-script module/system/vendor/etc/displayconfig/display_id_4630947107087237506.xml
+
+          (cd module && zip -r9 "../${ZIP_NAME}" .)
+          sha256sum "${ZIP_NAME}" > SHA256SUMS.txt
+          unzip -l "${ZIP_NAME}"
+          cat SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.zip_name }}
+          path: |
+            ${{ steps.pkg.outputs.zip_name }}
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REL_TAG="${{ steps.pkg.outputs.version }}"
+          ZIP_NAME="${{ steps.pkg.outputs.zip_name }}"
+
+          cat << 'EOF' > release_notes.md
+          ## Nothing Phone 4a 4K HDR Fix & Peak Unlock
+
+          适用于 **Nothing Phone 4a (`A069` / `Frogger`, Snapdragon SM7635, Android 17 / Nothing OS)** 的 KernelSU / Magisk / APatch 模块。
+
+          ### 本版修复内容
+          1. **彻底修复横屏全屏 4K HDR 每 300ms 规律卡顿**
+             - 设置 `debug.sf.local_tonemap_screenshots=false`，禁用隐藏小白条 `RegionSampling`（300ms 周期）触发的重度多 Pass 4K `MouriMap` 局部色调映射（单次 GPU 阻塞 27~70ms）。
+             - 实测 YouTube 4K HDR 全屏播放掉帧率由 **15.3%** 降至 **0%**（150/150 帧满帧呈现）。
+          2. **解除全系统 HDR 2000 nits 峰值白名单限制**
+             - 调整 `ro.vendor.display.array.hbm.backlight=3515,3579,3754,4095`（原末尾 `4079`），让非白名单应用同样达到 `4095/4095 = 1.0`（2000 nits）满血 HDR 峰值，无需修改系统 JAR。
+          3. **降低 DisplayConfig 小窗 HDR 面积阈值（20% → 5%）**
+             - 挂载覆盖 `/vendor/etc/displayconfig/display_id_4630947107087237506.xml`，将 `<minimumHdrPercentOfScreen>` 从 `0.2` 调整为 `0.05`。
+
+          ### 安装方式
+          1. 下载下方附件中的 ZIP 文件。
+          2. 在 **KernelSU / Magisk / APatch 管理器 → 模块** 中刷入并重启。
+          3. 重启后可在管理器模块描述栏查看开机自检结果：`[已自检] 卡顿修复:OK | 全应用2000nit:OK | 小窗阈值:5%(OK)`。
+          EOF
+
+          if gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release upload "${REL_TAG}" "${ZIP_NAME}" SHA256SUMS.txt --clobber
+          else
+            gh release create "${REL_TAG}" "${ZIP_NAME}" SHA256SUMS.txt \
+              --title "Nothing 4a 4K HDR Fix ${REL_TAG}" \
+              --notes-file release_notes.md
+          fi

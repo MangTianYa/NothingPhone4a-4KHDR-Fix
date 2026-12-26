@@ -1,0 +1,7 @@
+# [1] Fix periodic 300ms GPU stutter during fullscreen 4K HDR playback (Nothing Phone 4a A069 / SM7635)
+# Disables heavy multi-pass MouriMap local tonemapping during RegionSampling / SDR screenshots
+debug.sf.local_tonemap_screenshots=false
+
+# [2] Unlock full 2000 nits (4095/4095 = 1.0) HDR peak brightness for ALL apps (not only YouTube/Photos/Gallery)
+# Original: 3515,3579,3754,4079 (non-whitelisted apps capped at 4079/4095 = 0.99609 = 1600 nits)
+ro.vendor.display.array.hbm.backlight=3515,3579,3754,4095

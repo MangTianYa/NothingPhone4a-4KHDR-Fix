@@ -1,0 +1,6 @@
+id=nothing4a_4khdr_stutter_fix
+name=Nothing 4a 4K HDR Fix & Peak Unlock
+version=v2.0
+versionCode=200
+author=MangTianYa
+description=1) Fix fullscreen 4K HDR 300ms stutter (disable MouriMap in RegionSampling) 2) Unlock 2000 nits HDR peak for all apps (bypass 3-app whitelist) 3) Lower DisplayConfig HDR area threshold 20% -> 5%.
